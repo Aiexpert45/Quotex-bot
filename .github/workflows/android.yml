@@ -1,5 +1,5 @@
 
-name: Build Wolfy Quotex Bot APK
+name: Wolfy Quotex Bot APK Build
 
 on:
   workflow_dispatch:
@@ -14,10 +14,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Setup Java 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -28,37 +28,51 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Find Android project
+      - name: Detect Android Project
         id: project
         shell: bash
         run: |
-          set -e
-          FILE=$(find . -name settings.gradle.kts \
-            -not -path '*/.gradle/*' -print -quit)
+          set -euo pipefail
 
-          if [ -z "$FILE" ]; then
-            echo "::error::Android project not found!"
+          echo "Checking repository files..."
+          find . -maxdepth 5 -type f | sort | head -300
+
+          SETTINGS=$(find . -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -not -path '*/.gradle/*' \
+            -not -path '*/build/*' \
+            -print -quit)
+
+          if [ -z "$SETTINGS" ]; then
+            echo "::error::No settings.gradle or settings.gradle.kts found."
             exit 1
           fi
 
-          DIR=$(dirname "$FILE")
+          ROOT=$(dirname "$SETTINGS")
 
-          if [ ! -f "$DIR/app/build.gradle.kts" ]; then
-            echo "::error::App Gradle file missing!"
+          if [ -f "$ROOT/app/build.gradle.kts" ]; then
+            APP="$ROOT/app/build.gradle.kts"
+          elif [ -f "$ROOT/app/build.gradle" ]; then
+            APP="$ROOT/app/build.gradle"
+          else
+            echo "::error::App module Gradle file missing."
             exit 1
           fi
 
-          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+          echo "Project root: $ROOT"
+          echo "App module: $APP"
 
-      - name: Build APK
+          echo "dir=$ROOT" >> "$GITHUB_OUTPUT"
+
+      - name: Build Debug APK
         run: |
           gradle --no-daemon \
-          -p "${{ steps.project.outputs.dir }}" \
-          :app:assembleDebug
+            -p "${{ steps.project.outputs.dir }}" \
+            :app:assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Wolfy-Quotex-Bot-APK
+          name: Wolfy-Quotex-Bot
           path: ${{ steps.project.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
