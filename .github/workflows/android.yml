@@ -30,8 +30,16 @@ jobs:
 
       - name: Locate project folder
         run: |
-          F=$(find . -name settings.gradle.kts -not -path '*/node_modules/*' | head -n 1)
-          test -n "$F" || { echo "settings.gradle.kts not found anywhere in the repo"; find . -maxdepth 3 -not -path './.git/*' | head -50; exit 1; }
+          F=$(find . -name settings.gradle.kts -not -path './.git/*' | head -n 1)
+          if [ -z "$F" ]; then
+            Z=$(find . -maxdepth 2 -iname '*.zip' -not -path './.git/*' | head -n 1)
+            if [ -n "$Z" ]; then
+              echo "No extracted source found; unzipping $Z"
+              mkdir -p _src && unzip -q -o "$Z" -d _src
+              F=$(find _src -name settings.gradle.kts | head -n 1)
+            fi
+          fi
+          test -n "$F" || { echo "settings.gradle.kts not found and no ZIP to extract"; find . -maxdepth 3 -not -path './.git/*' | head -50; exit 1; }
           D=$(dirname "$F")
           echo "PROJECT_DIR=$D" >> "$GITHUB_ENV"
           echo "Project found in: $D"
