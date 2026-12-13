@@ -28,26 +28,32 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Verify project structure
+      - name: Locate project folder
         run: |
-          test -f settings.gradle.kts
-          test -f app/build.gradle.kts
-          test -f app/src/main/AndroidManifest.xml
-          test -f app/src/main/res/drawable/ic_wolfy.xml
+          F=$(find . -name settings.gradle.kts -not -path '*/node_modules/*' | head -n 1)
+          test -n "$F" || { echo "settings.gradle.kts not found anywhere in the repo"; find . -maxdepth 3 -not -path './.git/*' | head -50; exit 1; }
+          D=$(dirname "$F")
+          echo "PROJECT_DIR=$D" >> "$GITHUB_ENV"
+          echo "Project found in: $D"
+          test -f "$D/app/build.gradle.kts"
+          test -f "$D/app/src/main/AndroidManifest.xml"
+          test -f "$D/app/src/main/res/drawable/ic_wolfy.xml"
 
       - name: Build debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
         run: gradle --no-daemon --stacktrace :app:assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Wolfy-Quotex-Bot-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
 
       # Run after the APK is uploaded so a failing test never hides a built APK.
       - name: Unit tests (ML, backtest, risk, OCR verification, CSV)
+        working-directory: ${{ env.PROJECT_DIR }}
         run: gradle --no-daemon --stacktrace :app:testDebugUnitTest
 
       - name: Upload test report
@@ -55,6 +61,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: unit-test-report
-          path: app/build/reports/tests/testDebugUnitTest
+          path: ${{ env.PROJECT_DIR }}/app/build/reports/tests/testDebugUnitTest
           if-no-files-found: ignore
           retention-days: 14
