@@ -32,7 +32,7 @@ jobs:
         run: |
           F=$(find . -name settings.gradle.kts -not -path './.git/*' | head -n 1)
           if [ -z "$F" ]; then
-            Z=$(find . -maxdepth 2 -iname '*.zip' -not -path './.git/*' | head -n 1)
+            Z=$(find . -maxdepth 2 -iname '*.zip' -not -path './.git/*' | sort | tail -n 1)
             if [ -n "$Z" ]; then
               echo "No extracted source found; unzipping $Z"
               mkdir -p _src && unzip -q -o "$Z" -d _src
