@@ -44,7 +44,10 @@ jobs:
           # The repository currently contains the Android project as a ZIP.
           # Extract it when the Gradle settings file is not present yet.
           if [ -z "$SETTINGS" ]; then
-            ARCHIVE=$(find . -maxdepth 3 -type f -iname 'Wolfy_Quotex_Bot_Final.zip' -print -quit)
+            ARCHIVE=$(find . -maxdepth 3 -type f -iname 'Wolfy_Quotex_Bot_Advanced.zip' -print -quit)
+            if [ -z "$ARCHIVE" ]; then
+              ARCHIVE=$(find . -maxdepth 3 -type f -iname 'Wolfy_Quotex_Bot_Final.zip' -print -quit)
+            fi
             if [ -z "$ARCHIVE" ]; then
               ARCHIVE=$(find . -maxdepth 3 -type f -iname '*.zip' -print -quit)
             fi
