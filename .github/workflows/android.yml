@@ -1,4 +1,3 @@
-
 name: Wolfy Quotex Bot APK Build
 
 on:
@@ -17,62 +16,80 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Gradle
+      - name: Setup Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
-      - name: Detect Android Project
+      - name: Locate or extract Android project
         id: project
         shell: bash
         run: |
           set -euo pipefail
 
-          echo "Checking repository files..."
-          find . -maxdepth 5 -type f | sort | head -300
-
+          echo "Checking for Gradle project files..."
           SETTINGS=$(find . -type f \
             \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -not -path './.git/*' \
             -not -path '*/.gradle/*' \
             -not -path '*/build/*' \
             -print -quit)
 
+          # The repository currently contains the Android project as a ZIP.
+          # Extract it when the Gradle settings file is not present yet.
           if [ -z "$SETTINGS" ]; then
-            echo "::error::No settings.gradle or settings.gradle.kts found."
+            ARCHIVE=$(find . -maxdepth 3 -type f -iname 'Wolfy_Quotex_Bot_Final.zip' -print -quit)
+            if [ -z "$ARCHIVE" ]; then
+              ARCHIVE=$(find . -maxdepth 3 -type f -iname '*.zip' -print -quit)
+            fi
+
+            if [ -z "$ARCHIVE" ]; then
+              echo "::error::No Gradle project or project ZIP found in the repository."
+              exit 1
+            fi
+
+            echo "Extracting Android project from: $ARCHIVE"
+            EXTRACT_DIR="$GITHUB_WORKSPACE/_android_project"
+            mkdir -p "$EXTRACT_DIR"
+            unzip -oq "$ARCHIVE" -d "$EXTRACT_DIR"
+
+            SETTINGS=$(find "$EXTRACT_DIR" -type f \
+              \( -name settings.gradle -o -name settings.gradle.kts \) \
+              -not -path '*/.gradle/*' \
+              -not -path '*/build/*' \
+              -print -quit)
+          fi
+
+          if [ -z "$SETTINGS" ]; then
+            echo "::error::The extracted files do not contain settings.gradle or settings.gradle.kts."
             exit 1
           fi
 
-          ROOT=$(dirname "$SETTINGS")
+          PROJECT_ROOT=$(dirname "$SETTINGS")
 
-          if [ -f "$ROOT/app/build.gradle.kts" ]; then
-            APP="$ROOT/app/build.gradle.kts"
-          elif [ -f "$ROOT/app/build.gradle" ]; then
-            APP="$ROOT/app/build.gradle"
+          if [ -f "$PROJECT_ROOT/app/build.gradle.kts" ] || [ -f "$PROJECT_ROOT/app/build.gradle" ]; then
+            echo "Android app module found in: $PROJECT_ROOT/app"
           else
-            echo "::error::App module Gradle file missing."
+            echo "::error::Found Gradle settings, but app/build.gradle(.kts) is missing."
             exit 1
           fi
 
-          echo "Project root: $ROOT"
-          echo "App module: $APP"
-
-          echo "dir=$ROOT" >> "$GITHUB_OUTPUT"
+          echo "Project root: $PROJECT_ROOT"
+          echo "dir=$PROJECT_ROOT" >> "$GITHUB_OUTPUT"
 
       - name: Build Debug APK
-        run: |
-          gradle --no-daemon \
-            -p "${{ steps.project.outputs.dir }}" \
-            :app:assembleDebug
+        run: gradle --no-daemon -p "${{ steps.project.outputs.dir }}" :app:assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Wolfy-Quotex-Bot
+          name: Wolfy-Quotex-Bot-debug-apk
           path: ${{ steps.project.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 14
