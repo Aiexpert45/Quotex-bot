@@ -28,40 +28,45 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # Install a pinned command-line tools version and only valid SDK packages.
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-
-      - name: Install Android platform
-        run: sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
+        with:
+          cmdline-tools-version: 12266719
+          packages: |-
+            platform-tools
+            platforms;android-34
+            build-tools;34.0.0
+          accept-android-sdk-licenses: true
 
       - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
-      - name: Locate and extract source ZIP (or use checked-out source)
+      - name: Locate and extract Android project
         shell: bash
         run: |
           set -euo pipefail
           ROOT="$GITHUB_WORKSPACE"
-          ZIP_FILE="$(find "$GITHUB_WORKSPACE" -maxdepth 3 -type f -iname '*.zip' -not -path '*/.git/*' | head -n 1 || true)"
+          ZIP_FILE="$(find "$GITHUB_WORKSPACE" -maxdepth 3 -type f -iname '*.zip' -not -path '*/.git/*' | sort | head -n 1 || true)"
           if [[ -n "$ZIP_FILE" ]]; then
-            echo "Extracting: $ZIP_FILE"
+            echo "Extracting source archive: $ZIP_FILE"
             mkdir -p "$RUNNER_TEMP/wolfy-source"
             unzip -q -o "$ZIP_FILE" -d "$RUNNER_TEMP/wolfy-source"
             ROOT="$RUNNER_TEMP/wolfy-source"
           fi
-          SETTINGS="$(find "$ROOT" -type f -name settings.gradle.kts -not -path '*/.gradle/*' | head -n 1 || true)"
+          SETTINGS="$(find "$ROOT" -type f \( -name settings.gradle -o -name settings.gradle.kts \) -not -path '*/.gradle/*' | head -n 1 || true)"
           if [[ -z "$SETTINGS" ]]; then
-            echo 'ERROR: settings.gradle.kts not found.' >&2
+            echo 'ERROR: No settings.gradle or settings.gradle.kts found.' >&2
             exit 1
           fi
           PROJECT_DIR="$(dirname "$SETTINGS")"
-          test -f "$PROJECT_DIR/build.gradle.kts"
-          test -f "$PROJECT_DIR/app/build.gradle.kts"
-          test -f "$PROJECT_DIR/app/src/main/AndroidManifest.xml"
+          [[ -f "$PROJECT_DIR/build.gradle" || -f "$PROJECT_DIR/build.gradle.kts" ]] || { echo 'ERROR: Root Gradle build file missing.' >&2; exit 1; }
+          [[ -f "$PROJECT_DIR/app/build.gradle" || -f "$PROJECT_DIR/app/build.gradle.kts" ]] || { echo 'ERROR: app Gradle build file missing.' >&2; exit 1; }
+          [[ -f "$PROJECT_DIR/app/src/main/AndroidManifest.xml" ]] || { echo 'ERROR: AndroidManifest.xml missing.' >&2; exit 1; }
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Android project: $PROJECT_DIR"
+          echo "Building project at: $PROJECT_DIR"
 
       - name: Build debug APK
         shell: bash
@@ -69,9 +74,11 @@ jobs:
           set -euo pipefail
           cd "$PROJECT_DIR"
           gradle --no-daemon --stacktrace --console=plain :app:assembleDebug
-          test -s app/build/outputs/apk/debug/app-debug.apk
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          echo "APK generated: $APK"
 
-      - name: Upload APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Wolfy-Quotex-Master-AI-debug-apk
