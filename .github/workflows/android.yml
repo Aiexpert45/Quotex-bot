@@ -9,71 +9,75 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  build-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
+
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle 8.7
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
-      - name: Find project (support ZIP or extracted)
+      - name: Find and extract project ZIP
+        shell: bash
         run: |
-          F=$(find . -name settings.gradle.kts -not -path './.git/*' | head -n 1)
-          if [ -z "$F" ]; then
-            Z=$(find . -maxdepth 2 -iname '*.zip' -not -path './.git/*' | sort | tail -n 1)
-            if [ -n "$Z" ]; then
-              echo "Found ZIP: $Z — extracting..."
-              mkdir -p _src && unzip -q -o "$Z" -d _src
-              F=$(find _src -name settings.gradle.kts | head -n 1)
+          set -euo pipefail
+          ZIP_FILE="$(find . -type f -iname 'Wolfy_Quotex_Master_AI_v3.2.0.zip' -not -path './.git/*' | head -n 1 || true)"
+
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Found archive: $ZIP_FILE"
+            mkdir -p "$RUNNER_TEMP/wolfy_source"
+            unzip -q -o "$ZIP_FILE" -d "$RUNNER_TEMP/wolfy_source"
+            SEARCH_ROOT="$RUNNER_TEMP/wolfy_source"
+          else
+            echo "Named ZIP not found; checking for any project ZIP..."
+            ZIP_FILE="$(find . -type f -iname '*.zip' -not -path './.git/*' | head -n 1 || true)"
+            if [ -n "$ZIP_FILE" ]; then
+              mkdir -p "$RUNNER_TEMP/wolfy_source"
+              unzip -q -o "$ZIP_FILE" -d "$RUNNER_TEMP/wolfy_source"
+              SEARCH_ROOT="$RUNNER_TEMP/wolfy_source"
+            else
+              echo "No ZIP found; checking whether source is already extracted."
+              SEARCH_ROOT="$GITHUB_WORKSPACE"
             fi
           fi
-          if [ -z "$F" ]; then
-            echo "ERROR: settings.gradle.kts not found and no ZIP to extract"
-            find . -maxdepth 3 -not -path './.git/*'
+
+          SETTINGS_FILE="$(find "$SEARCH_ROOT" -type f -name settings.gradle.kts -not -path '*/.gradle/*' | head -n 1 || true)"
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: settings.gradle.kts not found in ZIP or repository."
             exit 1
           fi
-          D=$(dirname "$F")
-          echo "PROJECT_DIR=$D" >> $GITHUB_ENV
-          echo "Building from: $D"
-          test -f "$D/app/build.gradle.kts"
-          test -f "$D/app/src/main/AndroidManifest.xml"
 
-      - name: Build debug APK
-        working-directory: ${{ env.PROJECT_DIR }}
+          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+          test -f "$PROJECT_DIR/app/build.gradle.kts"
+          test -f "$PROJECT_DIR/app/src/main/AndroidManifest.xml"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Android project detected at: $PROJECT_DIR"
+
+      - name: Build Debug APK
+        shell: bash
         run: |
-          set -o pipefail
-          gradle --no-daemon --console=plain :app:assembleDebug 2>&1 | tee $GITHUB_WORKSPACE/build.log
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          gradle --no-daemon --stacktrace --console=plain :app:assembleDebug
 
-      - name: Show errors if failed
-        if: failure()
-        run: |
-          echo "## Build Errors" >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
-          grep -E "^e: |error:|Execution failed|What went wrong|Could not resolve|AAPT|Manifest merger" -A 3 build.log | head -100 >> $GITHUB_STEP_SUMMARY || true
-          echo '```' >> $GITHUB_STEP_SUMMARY
-
-      - name: Upload build log
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-log
-          path: build.log
-
-      - name: Upload APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Wolfy-Quotex-Master-AI-APK
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
