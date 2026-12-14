@@ -28,16 +28,30 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # Install a pinned command-line tools version and only valid SDK packages.
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          cmdline-tools-version: 12266719
-          packages: |-
-            platform-tools
-            platforms;android-34
-            build-tools;34.0.0
-          accept-android-sdk-licenses: true
+      # GitHub-hosted Ubuntu runners already contain Android SDK.
+      # Do not use android-actions/setup-android here: its legacy "tools"
+      # package request fails because Google no longer publishes that package.
+      - name: Configure preinstalled Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [[ ! -d "$SDK_ROOT" ]]; then
+            echo "Android SDK directory not found: $SDK_ROOT" >&2
+            exit 1
+          fi
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          if [[ -z "$SDKMANAGER" ]]; then
+            echo "sdkmanager not found under $SDK_ROOT/cmdline-tools" >&2
+            find "$SDK_ROOT" -maxdepth 4 -type f -name sdkmanager -print || true
+            exit 1
+          fi
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_PATH"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install 'platform-tools' 'platforms;android-34' 'build-tools;34.0.0'
 
       - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
@@ -56,17 +70,18 @@ jobs:
             unzip -q -o "$ZIP_FILE" -d "$RUNNER_TEMP/wolfy-source"
             ROOT="$RUNNER_TEMP/wolfy-source"
           fi
-          SETTINGS="$(find "$ROOT" -type f \( -name settings.gradle -o -name settings.gradle.kts \) -not -path '*/.gradle/*' | head -n 1 || true)"
+          SETTINGS="$(find "$ROOT" -type f \( -name settings.gradle.kts -o -name settings.gradle \) -not -path '*/.gradle/*' | head -n 1 || true)"
           if [[ -z "$SETTINGS" ]]; then
-            echo 'ERROR: No settings.gradle or settings.gradle.kts found.' >&2
+            echo 'ERROR: settings.gradle(.kts) not found.' >&2
             exit 1
           fi
           PROJECT_DIR="$(dirname "$SETTINGS")"
-          [[ -f "$PROJECT_DIR/build.gradle" || -f "$PROJECT_DIR/build.gradle.kts" ]] || { echo 'ERROR: Root Gradle build file missing.' >&2; exit 1; }
-          [[ -f "$PROJECT_DIR/app/build.gradle" || -f "$PROJECT_DIR/app/build.gradle.kts" ]] || { echo 'ERROR: app Gradle build file missing.' >&2; exit 1; }
-          [[ -f "$PROJECT_DIR/app/src/main/AndroidManifest.xml" ]] || { echo 'ERROR: AndroidManifest.xml missing.' >&2; exit 1; }
+          if [[ ! -f "$PROJECT_DIR/app/build.gradle.kts" && ! -f "$PROJECT_DIR/app/build.gradle" ]]; then
+            echo "ERROR: app module build file missing in $PROJECT_DIR" >&2
+            exit 1
+          fi
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Building project at: $PROJECT_DIR"
+          echo "Android project detected: $PROJECT_DIR"
 
       - name: Build debug APK
         shell: bash
@@ -76,7 +91,7 @@ jobs:
           gradle --no-daemon --stacktrace --console=plain :app:assembleDebug
           APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
-          echo "APK generated: $APK"
+          echo "APK created: $APK"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
